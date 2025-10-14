@@ -10,9 +10,9 @@ dotenv.config()
 
 // Configurar as credenciais da AWS
 aws.config.update({
-    accessKeyId: process.env.accessKeyId,
-    secretAccessKey: process.env.secretAccessKey,
-    region: process.env.region
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+    region: process.env.AWS_REGION
 })
 
 // Criar uma instância do S3
@@ -33,7 +33,7 @@ app.get('/', (req,res) =>{
 app.post('/upload', upload.single('file'), (req, res) => {
     const fileContent = req.file.buffer; // O conteúdo do arquivo
     const params = {
-        Bucket: process.env.bucket,
+        Bucket: process.env.AWS_BUCKET_NAME,
         Key: req.file.originalname, // Nome do arquivo no S3
         Body: fileContent,
         ContentType: req.file.mimetype // Tipo de conteúdo do arquivo
@@ -45,6 +45,50 @@ app.post('/upload', upload.single('file'), (req, res) => {
         }
         res.send(`Arquivo enviado com sucesso. URL: ${data.Location}`);
     });
+});
+
+// requisição post localhost:PORTA/upload-multiple, no body form-data, a chave deve ser 'files'
+// Você pode selecionar vários arquivos para essa mesma chave.
+app.post('/upload-multiple', upload.array('files', 10), async (req, res) => {
+    // Com upload.array(), os arquivos vêm em req.files (no plural) como um array.
+    const files = req.files 
+
+    if (!files || files.length === 0) {
+        return res.status(400).send('Nenhum arquivo enviado.');
+    }
+
+    try {
+        // 1. Cria um array de promessas, uma para cada upload de arquivo.
+        const uploadPromises = files.map(file => {
+            const nomeUnico = `${Date.now()}-${file.originalname}`; // Gera um nome único para evitar sobrescrever arquivos
+            
+            const params = {
+                Bucket: process.env.AWS_BUCKET_NAME,
+                Key: nomeUnico,
+                Body: file.buffer,
+                ContentType: file.mimetype
+            };
+
+            // s3.upload(params).promise() retorna uma promessa, ideal para async/await
+            return s3.upload(params).promise();
+        });
+
+        // 2. Executa todas as promessas de upload em paralelo.
+        const resultados = await Promise.all(uploadPromises);
+
+        // 3. Extrai as URLs de todos os arquivos que foram enviados com sucesso.
+        const urls = resultados.map(resultado => resultado.Location);
+
+        // 4. Retorna uma resposta de sucesso com a lista de URLs.
+        res.status(201).json({
+            message: `${files.length} arquivos enviados com sucesso.`,
+            urls: urls
+        });
+
+    } catch (err) {
+        console.error('Erro ao fazer upload de múltiplos arquivos:', err);
+        return res.status(500).send('Erro ao fazer upload dos arquivos.');
+    }
 });
 
 // Rota para download de arquivos
